@@ -149,10 +149,9 @@ def main():
             optimizer.step()
 
             # normalize by batch size so numbers are per-sample
-            bs = x.size(0)
-            total_loss += loss.item() / bs
-            total_recon += recon_l / bs
-            total_kl += kl_l / bs
+            total_loss += loss.item()
+            total_recon += recon_l
+            total_kl += kl_l
 
         n = len(train_set)
         elapsed = time.time() - start

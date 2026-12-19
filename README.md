@@ -1,26 +1,34 @@
 # VAE 图像生成入门：从 MNIST 到 CIFAR-10
 
-用 PyTorch 实现一个简单的 **VAE（Variational Autoencoder，变分自编码器）**，在 MNIST 手写数字（灰度）和 CIFAR-10（彩色）上训练并生成新图像。适合作为生成模型的第一份可运行代码。
+用 PyTorch 实现 **VAE（Variational Autoencoder，变分自编码器）**，在 MNIST 手写数字（灰度）和 CIFAR-10（彩色）上训练并生成新图像；并包含一个针对彩色图的增强版（更大的潜在空间、额外卷积、MSE 重建损失、余弦学习率）。
 
 ## 项目结构
 
 ```
 vae-mnist/
-├── train_vae.py            # 在 MNIST 上训练 VAE（28x28 灰度）
-├── train_vae_cifar.py      # 在 CIFAR-10 上训练 VAE（32x32 彩色）
+├── train_vae.py            # 基础版：MNIST 灰度图 VAE（28x28）
+├── train_vae_cifar.py      # 基础版：CIFAR-10 彩色图 VAE（32x32）
+├── train_vae_cifar_v2.py   # 增强版：CIFAR-10 彩色图 VAE（20 轮）
 ├── outputs/                # MNIST 训练结果与模型
 │   ├── generated.png       # 随机采样生成的 64 张数字图
 │   ├── reconstructions.png # 上排原图 / 下排重建图
 │   ├── interpolation.png   # 潜在空间插值（数字渐变）
 │   ├── samples_epoch01.png ... samples_epoch10.png
 │   └── vae.pth             # 训练好的权重
-├── outputs_cifar/          # CIFAR-10 训练结果与模型
-│   ├── generated.png       # 随机采样生成的 64 张彩色图
-│   ├── reconstructions.png # 上排原图 / 下排重建图
-│   ├── interpolation.png   # 潜在空间插值
+├── outputs_cifar/          # CIFAR-10 基础版结果与模型（10 轮）
+│   ├── generated.png
+│   ├── reconstructions.png
+│   ├── interpolation.png
 │   ├── samples_epoch01.png ... samples_epoch10.png
-│   └── vae_cifar.pth       # 训练好的权重
+│   └── vae_cifar.pth
+├── outputs_cifar_v2/       # CIFAR-10 增强版结果与模型（20 轮）
+│   ├── generated.png
+│   ├── reconstructions.png
+│   ├── interpolation.png
+│   ├── samples_epoch01.png ... samples_epoch20.png
+│   └── vae_cifar_v2.pth
 ├── .gitignore
+├── LICENSE
 └── README.md
 ```
 
@@ -45,7 +53,7 @@ python train_vae.py --epochs 10
 
 常用参数：`--epochs`、`--latent-dim`（默认 16）、`--batch-size`（默认 128）、`--lr`（默认 1e-3）、`--out-dir`（默认 `./outputs`）。
 
-### 2. 训练 CIFAR-10 彩色 VAE
+### 2. 训练 CIFAR-10 彩色 VAE（基础版）
 
 ```bash
 python train_vae_cifar.py --epochs 10
@@ -53,10 +61,19 @@ python train_vae_cifar.py --epochs 10
 
 常用参数：`--epochs`、`--latent-dim`（默认 32）、`--batch-size`、`--lr`、`--out-dir`（默认 `./outputs_cifar`）。
 
-### 3. 加载已训练模型生成新图
+### 3. 训练 CIFAR-10 彩色 VAE（增强版）
+
+```bash
+python train_vae_cifar_v2.py --epochs 20
+```
+
+常用参数：`--epochs`（默认 20）、`--latent-dim`（默认 128）、`--batch-size`、`--lr`、`--out-dir`（默认 `./outputs_cifar_v2`）。
+
+### 4. 加载已训练模型生成新图
 
 ```python
 import torch
+from torchvision.utils import save_image
 from train_vae import VAE
 
 ckpt = torch.load("outputs/vae.pth", weights_only=True)
@@ -68,7 +85,6 @@ with torch.no_grad():
     z = torch.randn(64, ckpt["latent_dim"])
     imgs = model.decode(z)          # [64, 1, 28, 28]，取值 [0, 1]
 
-from torchvision.utils import save_image
 save_image(imgs, "my_samples.png", nrow=8)
 ```
 
@@ -83,50 +99,57 @@ save_image(imgs, "my_samples.png", nrow=8)
 - 损失：`BCE 重建损失（sum） + KL 散度`
 - 参数量：241,185
 
-### CIFAR-10 版（`train_vae_cifar.py`）
+### CIFAR-10 基础版（`train_vae_cifar.py`）
 
 - 输入：`3 x 32 x 32` RGB 图
 - 编码器：3 层 stride-2 卷积（带 BatchNorm）→ `Linear(1024→256)` → `mu / logvar`（维度 32）
 - 解码器：`Linear(32→64*4*4)` → 3 层转置卷积（带 BatchNorm）→ `Sigmoid`
 - 训练时使用随机水平翻转做数据增强
-- 损失同上
+- 损失：`BCE（sum） + KL`，参数量 425,731
+
+### CIFAR-10 增强版（`train_vae_cifar_v2.py`）
+
+- 潜在维度 32 → **128**
+- 编码器/解码器在 `4x4` 瓶颈处各增加一层 `3x3` 卷积，参数量 425,731 → **647,491**
+- 重建损失 BCE → **MSE（sum）**，输出层仍为 `Sigmoid`
+- 优化器：Adam（lr=1e-3），**余弦退火**到 1e-4
+- 训练 20 轮，随机水平翻转
 
 ## 训练结果
+
+> 说明：早期版本的脚本在统计损失时多除了一次 batch size，显示的数值是真实值（每张图损失之和）的 1/128。脚本已修正；下表中的历史结果换算为真实值（约数），增强版的数值是修正后脚本直接输出的。
 
 ### MNIST（CPU，10 轮，约 21 分钟）
 
 | Epoch | 总损失 | 重建损失 | KL |
 |---|---|---|---|
-| 01 | 1.60 | 1.48 | 0.11 |
-| 03 | 0.93 | 0.75 | 0.18 |
-| 05 | 0.87 | 0.69 | 0.18 |
-| 08 | 0.85 | 0.66 | 0.19 |
-| 10 | **0.84** | **0.65** | 0.19 |
+| 01 | ≈204.8 | ≈189.4 | ≈14.1 |
+| 03 | ≈119.0 | ≈96.0 | ≈23.0 |
+| 05 | ≈111.4 | ≈88.3 | ≈23.0 |
+| 08 | ≈108.8 | ≈84.5 | ≈24.3 |
+| 10 | ≈107.5 | ≈83.2 | ≈24.3 |
 
 - 随机采样生成的数字大多清晰可辨，少数偏模糊——这是 VAE 的典型特征。
 - 重建图与原图形状高度一致。
-- 潜在空间插值（如 5 → 0）平滑连续，说明潜在空间具有连续性。
+- 潜在空间插值（如 5 → 0）平滑连续，说明潜在空间是连续的。
 
 效果图见 `outputs/generated.png`、`outputs/reconstructions.png`、`outputs/interpolation.png`。
 
-### CIFAR-10 彩色图（CPU，10 轮，约 28 分钟）
+### CIFAR-10 彩色图 · 基础版（CPU，10 轮，约 28 分钟）
 
-| Epoch | 总损失 | 重建损失 | KL |
+| Epoch | 总损失 | 重建损失（BCE） | KL |
 |---|---|---|---|
-| 01 | 14.95 | 14.74 | 0.21 |
-| 03 | 14.38 | 14.11 | 0.28 |
-| 05 | 14.34 | 14.05 | 0.29 |
-| 08 | 14.31 | 14.02 | 0.29 |
-| 10 | **14.30** | **14.01** | 0.29 |
+| 01 | ≈1913.6 | ≈1886.7 | ≈26.9 |
+| 03 | ≈1840.6 | ≈1806.1 | ≈35.8 |
+| 05 | ≈1835.5 | ≈1798.4 | ≈37.1 |
+| 08 | ≈1831.7 | ≈1794.6 | ≈37.1 |
+| 10 | ≈1830.4 | ≈1793.3 | ≈37.1 |
 
-- 损失为每张图所有像素（3×32×32）的 BCE 之和，因此数值看起来比 MNIST 大很多。
-- 参数量 425,731，训练 10 轮共 1699 秒。
-- 生成图呈现出颜色和大致场景（天空、草地、动物色块等），但整体偏模糊、轮廓不清。这是简单 VAE 在 32×32 彩色图上的典型表现——32 维潜在空间 + 像素级 BCE 损失难以保留高频细节。
-- 重建图同样偏模糊；潜在空间插值平滑，颜色逐渐过渡。
+- 生成图呈现出颜色和大致场景色块，但整体偏模糊、轮廓不清；32 维潜在空间 + 像素级 BCE 难以保留高频细节。
 
 效果图见 `outputs_cifar/generated.png`、`outputs_cifar/reconstructions.png`、`outputs_cifar/interpolation.png`。
 
-加载 CIFAR-10 模型：
+加载基础版模型：
 
 ```python
 import torch
@@ -141,6 +164,42 @@ with torch.no_grad():
     imgs = model.decode(torch.randn(64, ckpt["latent_dim"]))  # [64, 3, 32, 32]
 ```
 
+### CIFAR-10 彩色图 · 增强版 v2（CPU，20 轮，约 53 分钟）
+
+| Epoch | 总损失 | 重建损失（MSE） | KL |
+|---|---|---|---|
+| 01 | 130.11 | 120.73 | 9.38 |
+| 03 | 90.63 | 76.49 | 14.13 |
+| 05 | 85.13 | 70.82 | 14.31 |
+| 10 | 82.70 | 68.13 | 14.57 |
+| 15 | 81.16 | 66.35 | 14.81 |
+| 20 | **80.69** | **65.83** | 14.85 |
+
+- 重建损失是每张图所有像素（3×32×32）的 **MSE 之和**，与基础版的 BCE 不可直接比较；KL 约为 14.85 nats/图（潜在维度 128）。
+- MSE 最终约 65.8/图，折合每像素约 0.0214（RMSE ≈ 0.146）。
+- 与基础版相比：色彩更丰富鲜明，大块结构（天空、草地、动物色块）的还原更准确，重建图的颜色与原图更接近；潜在空间插值过渡更平滑。
+- 但生成图依然整体模糊、缺少细节——在 32×32 分辨率、单张 CPU 训练的小型 VAE 上，这属于预期结果。要获得照片级清晰度需要 GAN / 扩散模型等更强的生成模型。
+- 调试记录：曾尝试把 MSE 缩放后再加 KL，结果 KL 项相对过强导致**后验坍塌**（解码器忽略潜在变量，只输出灰色色块）；恢复 MSE 量级后训练正常。
+
+效果图见 `outputs_cifar_v2/generated.png`、`outputs_cifar_v2/reconstructions.png`、`outputs_cifar_v2/interpolation.png`。
+
+加载增强版模型：
+
+```python
+import torch
+from torchvision.utils import save_image
+from train_vae_cifar_v2 import VAE
+
+ckpt = torch.load("outputs_cifar_v2/vae_cifar_v2.pth", weights_only=True)
+model = VAE(latent_dim=ckpt["latent_dim"])
+model.load_state_dict(ckpt["model_state"])
+model.eval()
+
+with torch.no_grad():
+    imgs = model.decode(torch.randn(64, ckpt["latent_dim"]))  # [64, 3, 32, 32]
+save_image(imgs, "my_cifar_samples.png", nrow=8)
+```
+
 ## 原理简述
 
 - **编码器**把图片压缩成潜在分布 `q(z|x) = N(mu, sigma^2)`；
@@ -150,8 +209,8 @@ with torch.no_grad():
 
 ## 后续可以尝试
 
-- 增大 `--latent-dim`（如 32~64）、增加训练轮数
-- 在 CIFAR-10 上改用 MSE 重建损失、调节 KL 权重 `beta`（β-VAE）
+- 继续增大模型宽度/深度、在 CIFAR-10 上训练更多轮或尝试 β-VAE、free bits、KL warmup
+- 改用感知损失 / LPIPS、加入残差块与注意力
 - 过渡到 GAN、DDPM 扩散模型，或对 Stable Diffusion 做 LoRA 微调来生成照片级图像
 
 ## License
