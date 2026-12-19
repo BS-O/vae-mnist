@@ -13,3 +13,11 @@ data/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# portable build artifacts (the prebuilt exe is distributed via Releases)
+portable/build/
+portable/buildenv/
+portable/dist/
+portable/*.spec
+portable/selftest*.png
+portable/exe_selftest.png

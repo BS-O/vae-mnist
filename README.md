@@ -9,6 +9,11 @@ vae-mnist/
 ├── train_vae.py            # 基础版：MNIST 灰度图 VAE（28x28）
 ├── train_vae_cifar.py      # 基础版：CIFAR-10 彩色图 VAE（32x32）
 ├── train_vae_cifar_v2.py   # 增强版：CIFAR-10 彩色图 VAE（20 轮）
+├── export_onnx.py          # 把增强版解码器导出为 ONNX（供便携版使用）
+├── portable/               # 便携版推理程序
+│   ├── app_vae.py          # Tkinter 图形界面 + 无头自检模式
+│   ├── vae_decoder.onnx    # 导出的解码器（约 0.91 MB）
+│   └── dist/               # 构建产物：VAE_CIFAR_Portable.exe（不提交，见 Releases）
 ├── outputs/                # MNIST 训练结果与模型
 │   ├── generated.png       # 随机采样生成的 64 张数字图
 │   ├── reconstructions.png # 上排原图 / 下排重建图
@@ -199,6 +204,48 @@ with torch.no_grad():
     imgs = model.decode(torch.randn(64, ckpt["latent_dim"]))  # [64, 3, 32, 32]
 save_image(imgs, "my_cifar_samples.png", nrow=8)
 ```
+
+## 便携版：ONNX 单文件 exe（无需 Python / PyTorch）
+
+增强版训练好后，只把**解码器**导出为 ONNX，并用 [onnxruntime](https://onnxruntime.ai/) 推理，即可脱离 PyTorch 打包成很小的 Windows 单文件程序。
+
+| 项目 | 数值 |
+|---|---|
+| 模型文件 `portable/vae_decoder.onnx` | 0.91 MB |
+| 单文件 exe `portable/dist/VAE_CIFAR_Portable.exe` | **46.3 MB** |
+| 运行依赖 | 仅 Windows x64，无需安装 Python |
+| 导出校验 | 与 PyTorch 输出最大绝对误差 ≈ 1.3e-7 |
+| 64 张图生成耗时 | 约 0.5 秒（CPU） |
+| exe 自检耗时 | 约 9.7 秒（含单文件解压、启动和生成 64 张图） |
+
+### 构建步骤
+
+```bash
+# 1. 导出解码器为 ONNX（需要 onnx）
+pip install onnx
+python export_onnx.py
+
+# 2. 建立干净的打包环境（避免把本机其它大包打进去）
+python -m venv portable/buildenv
+portable/buildenv/Scripts/python -m pip install numpy pillow onnxruntime pyinstaller
+
+# 3. 打包单文件 exe
+portable/buildenv/Scripts/python -m PyInstaller --noconfirm --clean --onefile --windowed ^
+  --name VAE_CIFAR_Portable ^
+  --distpath portable/dist --workpath portable/build --specpath portable ^
+  --add-data "portable/vae_decoder.onnx;." portable/app_vae.py
+```
+
+> 注意：直接用系统全局 Python 打包会把环境里的 torch/transformers 等一并分析进去，exe 膨胀到 289 MB 且可能启动失败；务必使用干净的虚拟环境或显式 `--exclude-module`。
+
+### 使用
+
+- **图形界面**：双击 `VAE_CIFAR_Portable.exe`，输入种子（留空则随机），点击“生成”，可保存高清 PNG（8×8 网格，共 64 张彩色图）。
+- **无头自检**：
+  ```bash
+  VAE_CIFAR_Portable.exe --selftest out.png --seed 42
+  ```
+- 源代码方式运行：`python portable/app_vae.py`（需要 numpy、pillow、onnxruntime）。
 
 ## 原理简述
 
