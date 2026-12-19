@@ -1,0 +1,15 @@
+# caches / virtualenvs
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# downloaded datasets (auto-downloaded by the scripts)
+data/
+*.tar.gz
+
+# editor / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
