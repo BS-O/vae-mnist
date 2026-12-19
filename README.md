@@ -14,7 +14,12 @@ vae-mnist/
 │   ├── interpolation.png   # 潜在空间插值（数字渐变）
 │   ├── samples_epoch01.png ... samples_epoch10.png
 │   └── vae.pth             # 训练好的权重
-├── outputs_cifar/          # CIFAR-10 训练结果（训练完成后生成）
+├── outputs_cifar/          # CIFAR-10 训练结果与模型
+│   ├── generated.png       # 随机采样生成的 64 张彩色图
+│   ├── reconstructions.png # 上排原图 / 下排重建图
+│   ├── interpolation.png   # 潜在空间插值
+│   ├── samples_epoch01.png ... samples_epoch10.png
+│   └── vae_cifar.pth       # 训练好的权重
 ├── .gitignore
 └── README.md
 ```
@@ -103,6 +108,38 @@ save_image(imgs, "my_samples.png", nrow=8)
 - 潜在空间插值（如 5 → 0）平滑连续，说明潜在空间具有连续性。
 
 效果图见 `outputs/generated.png`、`outputs/reconstructions.png`、`outputs/interpolation.png`。
+
+### CIFAR-10 彩色图（CPU，10 轮，约 28 分钟）
+
+| Epoch | 总损失 | 重建损失 | KL |
+|---|---|---|---|
+| 01 | 14.95 | 14.74 | 0.21 |
+| 03 | 14.38 | 14.11 | 0.28 |
+| 05 | 14.34 | 14.05 | 0.29 |
+| 08 | 14.31 | 14.02 | 0.29 |
+| 10 | **14.30** | **14.01** | 0.29 |
+
+- 损失为每张图所有像素（3×32×32）的 BCE 之和，因此数值看起来比 MNIST 大很多。
+- 参数量 425,731，训练 10 轮共 1699 秒。
+- 生成图呈现出颜色和大致场景（天空、草地、动物色块等），但整体偏模糊、轮廓不清。这是简单 VAE 在 32×32 彩色图上的典型表现——32 维潜在空间 + 像素级 BCE 损失难以保留高频细节。
+- 重建图同样偏模糊；潜在空间插值平滑，颜色逐渐过渡。
+
+效果图见 `outputs_cifar/generated.png`、`outputs_cifar/reconstructions.png`、`outputs_cifar/interpolation.png`。
+
+加载 CIFAR-10 模型：
+
+```python
+import torch
+from train_vae_cifar import VAE
+
+ckpt = torch.load("outputs_cifar/vae_cifar.pth", weights_only=True)
+model = VAE(latent_dim=ckpt["latent_dim"])
+model.load_state_dict(ckpt["model_state"])
+model.eval()
+
+with torch.no_grad():
+    imgs = model.decode(torch.randn(64, ckpt["latent_dim"]))  # [64, 3, 32, 32]
+```
 
 ## 原理简述
 
