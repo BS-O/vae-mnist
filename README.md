@@ -229,13 +229,13 @@ with torch.no_grad():
 save_image(imgs, "my_cifar_samples.png", nrow=8)
 ```
 
-### CIFAR-10 128x128 版 v3（CPU，12 轮，约 78 分钟）
+### CIFAR-10 128x128 版 v3（CPU，12 轮，约 4.2 小时）
 
 | 总损失 | 重建损失 | KL |
 |---|---|---|
 | **523.52** | **406.08** | **117.43** |
 
-- 每个轮训练 25000 张图（共约 6 轮的完整数据量），总耗时约 78 分钟。
+- 每个轮训练 25000 张图（共约 6 轮的完整数据量）；单轮耗时波动较大（9–32 分钟，因与其它任务抢 CPU），总耗时约 4.2 小时。
 - 生成图尺寸为 128x128，但内容仍主要来自 32x32 原图的放大，整体仍偏模糊——这是数据来源决定的，并非模型结构问题。
 
 效果图见 `outputs_cifar_v3/generated.png`、`outputs_cifar_v3/reconstructions.png`、`outputs_cifar_v3/interpolation.png`。
