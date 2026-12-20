@@ -9,11 +9,16 @@ vae-mnist/
 ├── train_vae.py            # 基础版：MNIST 灰度图 VAE（28x28）
 ├── train_vae_cifar.py      # 基础版：CIFAR-10 彩色图 VAE（32x32）
 ├── train_vae_cifar_v2.py   # 增强版：CIFAR-10 彩色图 VAE（20 轮）
+├── train_vae_cifar_v3.py  # 128x128 版：CIFAR-10 上采样到 128x128，12 轮
 ├── export_onnx.py          # 把增强版解码器导出为 ONNX（供便携版使用）
+├── export_onnx_v3.py       # 把 128x128 v3 解码器导出为 ONNX
 ├── portable/               # 便携版推理程序
-│   ├── app_vae.py          # Tkinter 图形界面 + 无头自检模式
+│   ├── app_vae.py          # Tkinter 图形界面 + 无头自检模式（32x32，v2）
+│   ├── app_vae_128.py      # Tkinter 图形界面 + 无头自检模式（128x128，v3）
 │   ├── vae_decoder.onnx    # 导出的解码器（约 0.91 MB）
-│   └── dist/               # 构建产物：VAE_CIFAR_Portable.exe（不提交，见 Releases）
+│   ├── vae_decoder_128.onnx# 128x128 v3 解码器（约 1.89 MB）
+│   ├── dist/               # 构建产物：VAE_CIFAR_Portable.exe（不提交，见 Releases）
+│   └── dist128/            # 构建产物：VAE_CIFAR128_Portable.exe（不提交，见 Releases）
 ├── outputs/                # MNIST 训练结果与模型
 │   ├── generated.png       # 随机采样生成的 64 张数字图
 │   ├── reconstructions.png # 上排原图 / 下排重建图
@@ -32,6 +37,7 @@ vae-mnist/
 │   ├── interpolation.png
 │   ├── samples_epoch01.png ... samples_epoch20.png
 │   └── vae_cifar_v2.pth
+├── outputs_cifar_v3/       # CIFAR-10 128x128 版结果与模型（12 轮，每个轮抽 25000 张）
 ├── .gitignore
 ├── LICENSE
 └── README.md
@@ -74,7 +80,17 @@ python train_vae_cifar_v2.py --epochs 20
 
 常用参数：`--epochs`（默认 20）、`--latent-dim`（默认 128）、`--batch-size`、`--lr`、`--out-dir`（默认 `./outputs_cifar_v2`）。
 
-### 4. 加载已训练模型生成新图
+### 4. 训练 CIFAR-10 128x128 VAE v3
+
+```bash
+python train_vae_cifar_v3.py --epochs 12
+```
+
+常用参数：`--epochs`（默认 12）、`--samples-per-epoch`（默认 25000，每个轮随机抽取该数量的训练图）、`--batch-size`、`--lr`、`--out-dir`（默认 `./outputs_cifar_v3`）。
+
+说明：CIFAR-10 原图是 32x32，这里在数据加载时用双线性插值放大到 128x128 作为训练目标；网络为 4 次 stride-2 下采样/上采样、约 137 万参数，用 channels_last 内存格式在 2 核 CPU 上可行。
+
+### 5. 加载已训练模型生成新图
 
 ```python
 import torch
@@ -119,6 +135,14 @@ save_image(imgs, "my_samples.png", nrow=8)
 - 重建损失 BCE → **MSE（sum）**，输出层仍为 `Sigmoid`
 - 优化器：Adam（lr=1e-3），**余弦退火**到 1e-4
 - 训练 20 轮，随机水平翻转
+
+### CIFAR-10 128x128 版 v3（`train_vae_cifar_v3.py`）
+
+- 输入：`3 x 128 x 128` RGB 图（CIFAR-10 原图 32x32 在加载时双线性放大）
+- 编码器：4 次 stride-2 卷积（宽度 16→24→32→48，带 BatchNorm）→ `Linear(8*8*48 → 256)` → `mu` / `logvar`（维度 128）
+- 解码器：latent 128 → 4 次转置卷积（反向上采样回 128x128）→ `Sigmoid`
+- 损失：MSE（sum）+ KL，输出层仍为 `Sigmoid`；优化器 Adam（lr=1e-3），余弦退火到 1e-4
+- 参数量：1,368,099；每个轮抽 25000 张图训练
 
 ## 训练结果
 
@@ -205,6 +229,32 @@ with torch.no_grad():
 save_image(imgs, "my_cifar_samples.png", nrow=8)
 ```
 
+### CIFAR-10 128x128 版 v3（CPU，12 轮，约 78 分钟）
+
+| 总损失 | 重建损失 | KL |
+|---|---|---|
+| **523.52** | **406.08** | **117.43** |
+
+- 每个轮训练 25000 张图（共约 6 轮的完整数据量），总耗时约 78 分钟。
+- 生成图尺寸为 128x128，但内容仍主要来自 32x32 原图的放大，整体仍偏模糊——这是数据来源决定的，并非模型结构问题。
+
+效果图见 `outputs_cifar_v3/generated.png`、`outputs_cifar_v3/reconstructions.png`、`outputs_cifar_v3/interpolation.png`。
+
+加载 v3 模型：
+
+```python
+import torch
+from train_vae_cifar_v3 import VAE128
+
+ckpt = torch.load("outputs_cifar_v3/vae_cifar_v3.pth", weights_only=True)
+model = VAE128(latent_dim=ckpt["latent_dim"])
+model.load_state_dict(ckpt["model_state"])
+model.eval()
+
+with torch.no_grad():
+    imgs = model.decode(torch.randn(64, ckpt["latent_dim"]))  # [64, 3, 128, 128]
+```
+
 ## 便携版：ONNX 单文件 exe（无需 Python / PyTorch）
 
 增强版训练好后，只把**解码器**导出为 ONNX，并用 [onnxruntime](https://onnxruntime.ai/) 推理，即可脱离 PyTorch 打包成很小的 Windows 单文件程序。
@@ -246,6 +296,39 @@ portable/buildenv/Scripts/python -m PyInstaller --noconfirm --clean --onefile --
   VAE_CIFAR_Portable.exe --selftest out.png --seed 42
   ```
 - 源代码方式运行：`python portable/app_vae.py`（需要 numpy、pillow、onnxruntime）。
+
+### 128x128 v3 便携版
+
+v3（`train_vae_cifar_v3.py`）的解码器同样导出为 ONNX，并打包出一个 128x128 输出的单文件 exe。
+
+| 项目 | 数值 |
+|---|---|
+| 模型文件 `portable/vae_decoder_128.onnx` | 1.89 MB |
+| 单文件 exe `portable/dist128/VAE_CIFAR128_Portable.exe` | **47.1 MB** |
+| 运行依赖 | 仅 Windows x64，无需安装 Python |
+| 导出校验 | 与 PyTorch 输出最大绝对误差 ≈ 2.4e-7 |
+| 64 张图生成耗时 | 约 0.6 秒（CPU） |
+| exe 自检耗时 | 约 13.5 秒（含单文件解压、启动和生成 64 张图） |
+
+构建步骤：
+
+```bash
+# 导出 v3 解码器
+pip install onnx
+python export_onnx_v3.py
+
+# 打包 128x128 版本（需要 app_vae_128.py + vae_decoder_128.onnx）
+portable\buildenv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed ^
+  --name VAE_CIFAR128_Portable ^
+  --distpath portable\dist128 --workpath portable\build128 --specpath portable ^
+  --add-data "portable\vae_decoder_128.onnx;." portable\app_vae_128.py
+```
+
+使用：双击 `VAE_CIFAR128_Portable.exe` 打开 GUI；无头自检：
+
+```bash
+VAE_CIFAR128_Portable.exe --selftest out.png --seed 42
+```
 
 ## 原理简述
 

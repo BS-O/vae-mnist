@@ -16,8 +16,11 @@ Thumbs.db
 
 # portable build artifacts (the prebuilt exe is distributed via Releases)
 portable/build/
+portable/build128/
 portable/buildenv/
 portable/dist/
+portable/dist128/
 portable/*.spec
 portable/selftest*.png
 portable/exe_selftest.png
+portable/vae128_exe_selftest.png
